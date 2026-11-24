@@ -17,6 +17,8 @@
 https://github.com/vllm-project/vllm-omni/tree/main/vllm_omni/diffusion/models/qwen_image_21
 """
 
+from collections.abc import Iterable
+
 import torch
 from vllm_omni.diffusion.data import DiffusionOutput
 from vllm_omni.diffusion.models.qwen_image_21 import pipeline_qwen_image_21
@@ -65,6 +67,18 @@ class QwenImage21PipelineWithLogProb(QwenImage21Pipeline):
         self.scheduler = FlowMatchSDEDiscreteScheduler.from_pretrained(od_config.model, subfolder="scheduler")
         template_ids = self.processor.tokenizer(self.prompt_template_t2i.format(""))["input_ids"]
         self._system_token_ids = template_ids[: self._drop_idx]
+
+    def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
+        """Give the Ascend weight loader zero-offset source tensors during bucketed weight sync."""
+
+        def iter_weights():
+            for name, weight in weights:
+                # An IPC view can be contiguous with a nonzero offset. Copying it into a fused NZ weight corrupts it.
+                if weight.device.type == "npu" and weight.storage_offset() != 0:
+                    weight = weight.clone(memory_format=torch.contiguous_format)
+                yield name, weight
+
+        return super().load_weights(iter_weights())
 
     def prepare_encode(self, state, **kwargs):
         """Reject the inherited inference-only step path, which does not record RL data."""

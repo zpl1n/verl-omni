@@ -22,6 +22,7 @@ import pytest
 import torch
 from tensordict import TensorDict
 from transformers.utils.chat_template_utils import _compile_jinja_template
+from vllm_omni.diffusion.models.qwen_image_21.pipeline_qwen_image_21 import QwenImage21Pipeline
 
 from verl_omni.pipelines.model_base import DiffusionModelBase, VllmOmniPipelineBase
 from verl_omni.pipelines.qwen_image_21_flow_grpo.common import configure_scheduler, image_shape
@@ -75,6 +76,32 @@ def test_registry_pair():
     config = _config()
     assert DiffusionModelBase.get_class(config) is QwenImage21FlowGRPO
     assert VllmOmniPipelineBase.get_class("QwenImage21Pipeline", "flow_grpo") is QwenImage21PipelineWithLogProb
+
+
+def test_load_weights_detaches_offset_npu_views_from_the_ipc_bucket(monkeypatch):
+    bucket = torch.arange(16).view(4, 4)
+    offset_view = bucket[1:]
+    assert offset_view.is_contiguous() and offset_view.storage_offset() > 0
+    npu_offset = MagicMock(spec=torch.Tensor, wraps=offset_view)
+    npu_offset.device.type = "npu"
+    npu_base = MagicMock(spec=torch.Tensor, wraps=bucket)
+    npu_base.device.type = "npu"
+    incoming = {"transformer.q": npu_offset, "transformer.k": npu_base, "cpu_view": offset_view}
+    loaded = {}
+
+    def load_weights(self, weights):
+        loaded.update(weights)
+        return set(loaded)
+
+    monkeypatch.setattr(QwenImage21Pipeline, "load_weights", load_weights)
+    assert _pipeline().load_weights(iter(incoming.items())) == set(incoming)
+    q = loaded["transformer.q"]
+    assert q is not npu_offset
+    torch.testing.assert_close(q, offset_view)
+    assert q.storage_offset() == 0
+    assert q.untyped_storage().data_ptr() != bucket.untyped_storage().data_ptr()
+    assert loaded["transformer.k"] is npu_base
+    assert loaded["cpu_view"] is offset_view
 
 
 @pytest.mark.parametrize("sde_type", ["sde", "cps"])
