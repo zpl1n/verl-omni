@@ -20,12 +20,10 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-pytest.importorskip("veomni.models.model_runtime")
-import veomni.models.model_runtime as runtime_module
+pytest.importorskip("veomni")
 
 from verl_omni.workers.config import VeOmniDiffusionEngineConfig, VeOmniDiffusionOptimizerConfig
 from verl_omni.workers.engine.veomni.diffusion_impl import VeOmniDiffusionEngine
-from verl_omni.workers.engine.veomni.model_runtime import VerlDiffusionModelRuntime
 
 
 def _engine(tmp_path, *, forward_only=False):
@@ -46,6 +44,7 @@ def _engine(tmp_path, *, forward_only=False):
 
 
 def test_model_runtime_arguments_keep_loading_and_training_policy(tmp_path, monkeypatch):
+    pytest.importorskip("veomni.models.model_runtime")
     monkeypatch.setenv("WORLD_SIZE", "1")
     engine = _engine(tmp_path)
     args = engine._build_veomni_dit_args()
@@ -63,6 +62,7 @@ def test_model_runtime_arguments_keep_loading_and_training_policy(tmp_path, monk
 
 
 def test_named_mesh_uses_the_engine_topology(tmp_path, monkeypatch):
+    pytest.importorskip("veomni.models.model_runtime")
     from veomni.distributed import parallel_state
 
     monkeypatch.setenv("WORLD_SIZE", "4")
@@ -81,9 +81,31 @@ def test_named_mesh_uses_the_engine_topology(tmp_path, monkeypatch):
     assert engine.get_data_parallel_group() == "group"
 
 
+def test_legacy_engine_uses_current_parallel_state(tmp_path, monkeypatch):
+    from veomni.distributed import parallel_state
+
+    monkeypatch.setattr(torch.distributed, "get_world_size", lambda: 1)
+    monkeypatch.delattr(parallel_state, "init_parallel_state_from_config", raising=False)
+    monkeypatch.setattr(parallel_state, "init_parallel_state", lambda **kwargs: None, raising=False)
+    initial = SimpleNamespace(device_mesh="mesh", sp_enabled=False, dp_rank=0, dp_size=1, dp_group="initial")
+    active = SimpleNamespace(sp_enabled=True, sp_rank=1, dp_rank=1, dp_size=2, dp_group="active")
+    engine = _engine(tmp_path)
+    with parallel_state.use_parallel_state(initial):
+        engine._init_device_mesh()
+        with parallel_state.use_parallel_state(active):
+            assert engine.get_data_parallel_rank() == 1
+            assert engine.get_data_parallel_size() == 2
+            assert engine.get_data_parallel_group() == "active"
+            assert not engine.is_mp_src_rank_with_outputs()
+        assert engine.get_data_parallel_group() == "initial"
+
+
 def test_runtime_builds_native_transformer_from_diffusers_checkpoint(tmp_path, monkeypatch):
+    pytest.importorskip("veomni.models.model_runtime")
     pytest.importorskip("veomni.models.diffusers.qwen_image21.qwen_image21_transformer")
     from diffusers import QwenImage21Transformer2DModel
+
+    from verl_omni.workers.engine.veomni.model_runtime import VerlDiffusionModelRuntime
 
     monkeypatch.setenv("WORLD_SIZE", "1")
     model = QwenImage21Transformer2DModel(
@@ -115,6 +137,9 @@ def test_runtime_builds_native_transformer_from_diffusers_checkpoint(tmp_path, m
 
 @pytest.mark.parametrize("forward_only", [False, True])
 def test_runtime_builds_in_order_and_does_not_load_processors_or_checkpoints(monkeypatch, forward_only):
+    runtime_module = pytest.importorskip("veomni.models.model_runtime")
+    from verl_omni.workers.engine.veomni.model_runtime import VerlDiffusionModelRuntime
+
     events = []
     active = []
 

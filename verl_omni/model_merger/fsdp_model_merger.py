@@ -250,9 +250,8 @@ def _transformer_schema(base: Path, source_config_path: Path, architecture: str)
     cls = _transformer_class(architecture)
     base_config = read_json(base / "config.json")
     source_config = read_json(source_config_path)
-    # VeOmni saves a Transformers config around the same Diffusers architecture.
-    # Only discard backend metadata when that native model identity agrees.
-    if source_config.get("model_type") == cls.__name__:
+    # The native Qwen-Image-2.1 actor serializes Transformers metadata alongside its Diffusers config.
+    if architecture == "QwenImage21Pipeline" and source_config.get("model_type") == cls.__name__:
         source_config = {
             key: value
             for key, value in source_config.items()

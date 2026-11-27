@@ -132,7 +132,7 @@ class VeOmniDiffusionEngine(BaseEngine):
                 fsdp_config=FSDPConfig(fsdp_mode="fsdp2"),
             )
             parallel_state.init_parallel_state_from_config(accelerator, self._runtime_name)
-            ps = parallel_state.get_parallel_state_by_name(self._runtime_name)
+            self._runtime_parallel_state = parallel_state.get_parallel_state_by_name(self._runtime_name)
         else:
             parallel_state.init_parallel_state(
                 dp_size=dp_size,
@@ -142,9 +142,8 @@ class VeOmniDiffusionEngine(BaseEngine):
                 ulysses_size=self.engine_config.ulysses_parallel_size,
                 dp_mode="fsdp2",
             )
-            ps = parallel_state.get_parallel_state()
 
-        self._parallel_state = ps
+        ps = self._parallel_state
         self.device_mesh = ps.device_mesh
         self.ulysses_device_mesh = None
         self.ulysses_sequence_parallel_size = self.engine_config.ulysses_parallel_size
@@ -400,6 +399,14 @@ class VeOmniDiffusionEngine(BaseEngine):
 
     def eval_mode(self, **kwargs):
         return EngineEvalModeCtx(self, **kwargs)
+
+    @property
+    def _parallel_state(self):
+        if self._uses_model_runtime:
+            return self._runtime_parallel_state
+        from veomni.distributed.parallel_state import get_parallel_state
+
+        return get_parallel_state()
 
     def get_data_parallel_rank(self):
         return self._parallel_state.dp_rank

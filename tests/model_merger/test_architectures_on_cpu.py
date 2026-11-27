@@ -529,8 +529,8 @@ def test_component_directory_symlinks_cannot_escape_base(tmp_path):
     assert not Path(config.target_dir).exists()
 
 
-@pytest.mark.parametrize("architecture", ["QwenImagePipeline", "QwenImage21Pipeline"])
-def test_veomni_checkpoint_metadata_keeps_architecture_validation(tmp_path, architecture):
+def test_qwen_image_21_veomni_checkpoint_metadata_keeps_architecture_validation(tmp_path):
+    architecture = "QwenImage21Pipeline"
     config, model = _case(tmp_path, architecture)
     source_path = Path(config.hf_model_config_path) / "config.json"
     source = read_json(source_path)
@@ -552,6 +552,17 @@ def test_veomni_checkpoint_metadata_keeps_architecture_validation(tmp_path, arch
         write_json(source_path, source | updates)
         with pytest.raises(ValueError, match=message):
             _transformer_schema(Path(config.base_model), source_path, architecture)
+
+
+@pytest.mark.parametrize("architecture", ["QwenImagePipeline", "StableDiffusion3Pipeline"])
+def test_other_architectures_reject_veomni_checkpoint_metadata(tmp_path, architecture):
+    config, model = _case(tmp_path, architecture)
+    source_path = Path(config.hf_model_config_path) / "config.json"
+    shapes, _ = _transformer_schema(Path(config.base_model), source_path, architecture)
+    assert shapes == {name: tuple(value.shape) for name, value in model.state_dict().items()}
+    write_json(source_path, read_json(source_path) | {"model_type": type(model).__name__})
+    with pytest.raises(ValueError, match="Unrecognized transformer config fields"):
+        _transformer_schema(Path(config.base_model), source_path, architecture)
 
 
 def test_registry_covers_repository_diffusers_training_architectures():
