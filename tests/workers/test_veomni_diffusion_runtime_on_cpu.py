@@ -19,11 +19,20 @@ from types import SimpleNamespace
 
 import pytest
 import torch
+from tensordict import TensorDict
 
 pytest.importorskip("veomni")
 
 from verl_omni.workers.config import VeOmniDiffusionEngineConfig, VeOmniDiffusionOptimizerConfig
 from verl_omni.workers.engine.veomni.diffusion_impl import VeOmniDiffusionEngine
+
+
+@pytest.mark.parametrize("device", ["cuda", "npu"])
+def test_engine_dispatch_supports_accelerators(monkeypatch, device):
+    from verl.workers.engine.base import EngineRegistry
+
+    monkeypatch.setenv("VERL_ENGINE_DEVICE", device)
+    assert EngineRegistry.get_engine_cls("diffusion_model", "veomni") is VeOmniDiffusionEngine
 
 
 def _engine(tmp_path, *, forward_only=False):
@@ -41,6 +50,28 @@ def _engine(tmp_path, *, forward_only=False):
     engine.dp_size = engine.dp_shard_size = engine.dp_replicate_size = 1
     engine._is_lora = False
     return engine
+
+
+def test_replay_allows_absent_negative_embeddings(tmp_path, monkeypatch):
+    import verl_omni.workers.engine.veomni.diffusion_impl as engine_module
+
+    engine = _engine(tmp_path)
+    engine.use_ulysses_sp = False
+    engine.module = torch.nn.Linear(4, 4)
+    batch = TensorDict(
+        {
+            "all_latents": torch.zeros(1, 2, 4, 4),
+            "all_timesteps": torch.ones(1, 1),
+            "prompt_embeds": torch.zeros(1, 3, 4),
+            "prompt_embeds_mask": torch.ones(1, 3),
+        },
+        batch_size=[1],
+    )
+    monkeypatch.setattr(engine_module, "prepare_model_inputs", lambda **kwargs: kwargs)
+    inputs = engine.prepare_model_inputs(batch, step=0)
+    assert inputs["negative_prompt_embeds"] is None
+    assert inputs["negative_prompt_embeds_mask"] is None
+    assert inputs["micro_batch"] is batch
 
 
 def test_model_runtime_arguments_keep_loading_and_training_policy(tmp_path, monkeypatch):
